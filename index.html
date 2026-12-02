@@ -1,0 +1,188 @@
+<!doctype html>
+<html lang="ja">
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>液晶で動かしたライフゲーム</title>
+<style>
+* { box-sizing: border-box }
+body { margin: 0; background: #f6f5ed; color: #272c23; font: 16px/1.65 system-ui, sans-serif }
+main { max-width: 680px; margin: auto; padding: 20px }
+h1 { font-size: clamp(22px, 5vw, 34px); line-height: 1.25; margin: 0 0 12px }
+p { margin: 8px 0 }
+#rules-title, footer h2 { font-size: 20px; margin: 20px 0 8px }
+canvas { display: block; width: 128px; height: auto; image-rendering: pixelated; background: #c7d87b }
+.screen { display: grid; justify-items: center; overflow: hidden; background: #30382b; border: 8px solid #30382b; border-radius: 8px; margin: 12px 0 }
+.pattern-controls { margin-bottom: 8px }
+.controls { display: flex; gap: 8px; flex-wrap: wrap }
+button, select {
+  font: inherit;
+  padding: 4px 10px;
+  min-height: 42px;
+  color-scheme: light;
+  color: #272c23;
+  background-color: #ededed;
+  border: 1px solid #aaa;
+  border-radius: 4px;
+}
+button:hover, select:hover { background-color: #e3e3e3 }
+select option { color: #272c23; background-color: #ededed }
+output { font-variant-numeric: tabular-nums }
+</style>
+<main>
+<h1>液晶で動かしたライフゲーム</h1>
+<div class="screen"><canvas id="board" width="128" height="64" aria-label="ライフゲームの盤面"></canvas></div>
+<div class="pattern-controls"><label for="pattern">初期配置</label>
+<select id="pattern"><option value="lcd">Gabriel’s p138</option><option value="blink">横に並んだ3マス</option><option value="glider">グライダー</option><option value="gun">ゴスパーのグライダー銃</option></select></div>
+<div class="controls">
+<button id="run">再生</button><button id="step">1世代進める</button><button id="reset">初期配置に戻す</button>
+</div>
+<p><output id="generation" aria-live="off"></output></p>
+<p id="hint"></p>
+<section aria-labelledby="rules-title">
+<h2 id="rules-title">ライフゲームのルール</h2>
+<p>黒いマスは「生きている」、緑のマスは「空」とします。どのマスも、自分を囲む上下・左右・斜めの8マスに、生きたマスがいくつあるかを数えます。</p>
+<ul>
+<li><strong>生き残る</strong>　生きているマスは、周りに生きたマスが2つか3つあれば、そのまま生き残ります。</li>
+<li><strong>消える</strong>　生きているマスは、周りに生きたマスが1つ以下、または4つ以上なら空になります。</li>
+<li><strong>生まれる</strong>　空のマスは、周りに生きたマスがちょうど3つあれば黒くなります。それ以外は空のままです。</li>
+</ul>
+<p>今の盤面をもとに、すべてのマスを同時に更新します。この1回分の変化を「1世代」と呼びます。</p>
+</section>
+<footer>
+<h2>出典</h2>
+<p>「Gabriel’s p138」と「グライダー」の初期配置は、ST7565ライブラリの付属作例 <code>gol.pde</code> を参考にしました。Tom SoulanilleがAdafruit Industriesの作例を改変したもので、ファイルの冒頭にパブリックドメインと記されています。</p>
+<p><a href="https://www.krk.cool/product/25" target="_blank" rel="noopener">歓楽館のWOM12864J5販売ページ</a>の「スケッチ」欄から、ST7565ライブラリと付属作例をダウンロードできます。</p>
+</footer>
+</main>
+<script>
+const pattern = document.querySelector('#pattern');
+const canvas = document.querySelector('#board');
+const context = canvas.getContext('2d');
+const run = document.querySelector('#run');
+const generation = document.querySelector('#generation');
+const hint = document.querySelector('#hint');
+const width = canvas.width;
+const height = canvas.height;
+let cells, next, count, timer;
+const frame = canvas.parentElement;
+let dotSize = 1;
+
+function resizeBoard() {
+  const ratio = window.devicePixelRatio || 1;
+  const size = Math.max(1, Math.floor(frame.clientWidth * ratio / width));
+  if (size !== dotSize) {
+    dotSize = size;
+    canvas.width = width * dotSize;
+    canvas.height = height * dotSize;
+    draw();
+  }
+  canvas.style.width = (canvas.width / ratio) + 'px';
+}
+
+function draw() {
+  context.fillStyle = '#c7d87b';
+  context.fillRect(0, 0, canvas.width, canvas.height);
+  context.fillStyle = '#293723';
+  for (let y = 0; y < height; y++) {
+    for (let x = 0; x < width; x++) {
+      if (cells[y * width + x]) context.fillRect(x * dotSize, y * dotSize, dotSize, dotSize);
+    }
+  }
+  generation.textContent = '第 ' + count + ' 世代';
+  canvas.setAttribute('aria-label', generation.textContent + 'の盤面');
+}
+
+function step() {
+  for (let y = 0; y < height; y++) {
+    for (let x = 0; x < width; x++) {
+      let neighbors = 0;
+      for (let ny = Math.max(0, y - 1); ny <= Math.min(height - 1, y + 1); ny++) {
+        for (let nx = Math.max(0, x - 1); nx <= Math.min(width - 1, x + 1); nx++) {
+          neighbors += cells[ny * width + nx];
+        }
+      }
+      const i = y * width + x;
+      neighbors -= cells[i];
+      next[i] = Number(neighbors === 3 || (neighbors === 2 && cells[i] === 1));
+    }
+  }
+  [cells, next] = [next, cells];
+  count++;
+  draw();
+}
+
+function pause() {
+  clearInterval(timer);
+  timer = undefined;
+  run.textContent = '再生';
+}
+
+function reset() {
+  pause();
+  const lcd = pattern.value === 'lcd';
+  cells = new Uint8Array(width * height);
+  next = new Uint8Array(cells.length);
+  count = 0;
+  if (lcd) {
+    // 初期配置はST7565の公開ドメイン作例 gol.pde（Tom Soulanille / Adafruit）より。
+    const groups = [
+      [60, 2, [0x1c, 0x24, 0x20, 0x38]],
+      [53, 3, [0x0e, 0x09, 0x09, 0x03]],
+      [70, 3, [0x60, 0x48, 0x48, 0x38]],
+      [63, 4, [0x0e, 0x02, 0x12, 0x1c]],
+    ];
+    for (const [x, page, columns] of groups) {
+      for (const [dx, bits] of columns.entries()) {
+        for (let dy = 0; dy < 8; dy++) {
+          cells[(page * 8 + dy) * width + x + dx] = (bits >> (7 - dy)) & 1;
+        }
+      }
+    }
+    hint.textContent = 'UIAPduinoとWOM12864J5で試した初期配置です。盤面は128×64マスです。';
+  } else if (pattern.value === 'gun') {
+    const rows = [
+      [24],
+      [22, 24],
+      [12, 13, 20, 21, 34, 35],
+      [11, 15, 20, 21, 34, 35],
+      [0, 1, 10, 16, 20, 21],
+      [0, 1, 10, 14, 16, 17, 22, 24],
+      [10, 16, 24],
+      [11, 15],
+      [12, 13],
+    ];
+    for (const [y, columns] of rows.entries()) {
+      for (const x of columns) cells[(y + 8) * width + x + 24] = 1;
+    }
+    hint.textContent = '再生すると、30世代ごとにグライダーが1機ずつ右下へ飛び出します。';
+  } else if (pattern.value === 'glider') {
+    // gol.pde の drawGlider() と同じ向きで配置する。
+    for (const [x, y] of [[63, 37], [64, 38], [62, 39], [63, 39], [64, 39]]) {
+      cells[y * width + x] = 1;
+    }
+    hint.textContent = '「1世代進める」を4回押すと、同じ形のまま右下に1マス進みます。';
+  } else {
+    cells.set([1, 1, 1], 32 * width + 63);
+    hint.textContent = '「1世代進める」を押すと、横に並んだ3マスが縦に並びます。もう一度押すと元に戻ります。';
+  }
+  draw();
+}
+
+run.addEventListener('click', () => {
+  if (timer !== undefined) {
+    pause();
+  } else {
+    timer = setInterval(step, 220);
+    run.textContent = '一時停止';
+  }
+});
+document.querySelector('#step').addEventListener('click', () => { pause(); step(); });
+document.querySelector('#reset').addEventListener('click', reset);
+pattern.addEventListener('change', reset);
+reset();
+resizeBoard();
+new ResizeObserver(resizeBoard).observe(frame);
+window.addEventListener('resize', resizeBoard);
+</script>
+</html>
+
